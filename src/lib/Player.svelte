@@ -264,9 +264,9 @@
 
   function seekTo(seconds: number) {
     if (!videoEl || !Number.isFinite(duration) || duration <= 0) return
-    const target = Math.min(Math.max(seconds, 0), duration)
-    videoEl.currentTime = target
-    time = target
+    // The `bind:currentTime` on the element carries this over; setting the element
+    // as well would start the same seek twice.
+    time = Math.min(Math.max(seconds, 0), duration)
   }
 
   function seekBy(delta: number) {
@@ -424,12 +424,18 @@
     seekEl?.setPointerCapture(event.pointerId)
     scrubbing = true
     hoverRatio = ratioAt(event)
-    seekTo(hoverRatio * duration)
   }
 
   function onSeekPointerMove(event: PointerEvent) {
     hoverRatio = ratioAt(event)
-    if (scrubbing) seekTo(hoverRatio * duration)
+  }
+
+  // The bar follows the pointer while it is held, but the video seeks once, on release:
+  // every seek drops the download in flight and opens a new one, so seeking per pointer
+  // move leaves a trail of requests cut off after their first bytes.
+  function onSeekPointerUp() {
+    if (scrubbing && hoverRatio !== null) seekTo(hoverRatio * duration)
+    onSeekPointerEnd()
   }
 
   function onSeekPointerEnd() {
@@ -673,7 +679,7 @@
           aria-valuetext={formatTime(shownTime)}
           onpointerdown={onSeekPointerDown}
           onpointermove={onSeekPointerMove}
-          onpointerup={onSeekPointerEnd}
+          onpointerup={onSeekPointerUp}
           onpointercancel={onSeekPointerEnd}
           onpointerleave={() => !scrubbing && (hoverRatio = null)}
         >
