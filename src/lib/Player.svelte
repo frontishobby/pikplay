@@ -29,6 +29,8 @@
   const OSD_MS = 700
   const DOUBLE_TAP_MS = 300
   const NEXT_COUNTDOWN_S = 5
+  /** A seek in the original that takes longer than this is treated as stuck. */
+  const SEEK_STALL_MS = 6000
   /** Below this, "resume" would just replay the first seconds; start from 0 instead. */
   const RESUME_MIN_S = 5
 
@@ -73,6 +75,7 @@
   let lastPointerType = 'mouse'
   let hideTimer: ReturnType<typeof setTimeout> | undefined
   let osdTimer: ReturnType<typeof setTimeout> | undefined
+  let seekStallTimer: ReturnType<typeof setTimeout> | undefined
   let countdownTimer: ReturnType<typeof setInterval> | undefined
 
   const currentSource = $derived<Source | undefined>(sources[sourceIndex])
@@ -208,6 +211,30 @@
       if (ranges.start(i) <= video.currentTime + 1) end = Math.max(end, ranges.end(i))
     }
     bufferedEnd = end
+  }
+
+  // Some originals keep their audio and video hundreds of MB apart. The browser reads a
+  // file over one connection, so after a seek it hops between the two offsets, reopening
+  // the download for a few KB each time, and never fills its buffer. PikPak's transcodes
+  // are interleaved properly, so a seek that stays stuck moves over to one of those.
+  function onSeeking(event: Event) {
+    const video = event.currentTarget as HTMLVideoElement
+    clearTimeout(seekStallTimer)
+    if (currentSource?.kind !== 'file') return
+    const index = sourceIndex
+    seekStallTimer = setTimeout(() => {
+      if (video !== videoEl || index !== sourceIndex || !video.seeking) return
+      const fallback = sources.findIndex((_, other) => other !== index && !failedSources.has(other))
+      if (fallback < 0) return
+      failedSources.add(index)
+      pendingSeek = video.currentTime
+      sourceIndex = fallback
+      flash(sources[fallback].label)
+    }, SEEK_STALL_MS)
+  }
+
+  function onSeeked() {
+    clearTimeout(seekStallTimer)
   }
 
   function onEnded() {
@@ -589,6 +616,7 @@
     saveProgress()
     clearTimeout(hideTimer)
     clearTimeout(osdTimer)
+    clearTimeout(seekStallTimer)
     clearInterval(countdownTimer)
   })
 </script>
@@ -623,6 +651,8 @@
           onloadedmetadata={onLoadedMetadata}
           ontimeupdate={onTimeUpdate}
           onprogress={onProgress}
+          onseeking={onSeeking}
+          onseeked={onSeeked}
           onwaiting={() => (waiting = true)}
           onplaying={() => (waiting = false)}
           oncanplay={() => (waiting = false)}
